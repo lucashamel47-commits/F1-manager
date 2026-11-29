@@ -17,6 +17,8 @@ import { PositionChart, GapChart, StrategyChart, PitList } from './ui/Charts'
 import { RaceControlFeed, OvertakesFeed, RadioFeed, WeatherPanel } from './ui/Feeds'
 import { sessionFr, gpLabel, fmtDateFr } from './ui/labels'
 import ShareButton from '../components/ShareButton'
+import SessionLiveUnavailable from '../components/SessionLiveUnavailable'
+import { isAroundLiveSession } from '../lib/jolpicaHist'
 
 type Chosen = { session: OFSession; mode: 'live' | 'replay' }
 type LeftTab = 'tower' | 'chrono' | 'strategy' | 'evolution'
@@ -84,14 +86,24 @@ function issueText(e: OpenF1Error | Error): string {
   return e.message || 'Erreur inattendue.'
 }
 
+function isOpenF1LockError(e: OpenF1Error | Error | null | undefined): boolean {
+  if (!e) return false
+  if (e instanceof OpenF1Error) {
+    if (e.kind === 'auth') return true
+    // Pendant le verrouillage, la 401 sans CORS arrive souvent comme une erreur réseau
+    if (e.kind === 'network' && (typeof navigator === 'undefined' || navigator.onLine)) return true
+  }
+  return /accès refusé|401|aucune donnée/i.test(e.message || '')
+}
+
 export default function LivePage() {
   const [thisYear] = useState(() => new Date().getFullYear())
   const [years, setYears] = useState<number[]>([thisYear])
   const list = useSessionList(years)
   const now = useNow(1000)
   const sim = useMemo(() => new URLSearchParams(window.location.search).get('livesim'), [])
-  // lien de test : ?f1live=<session_key> ouvre cette session en direct via le flux officiel F1 (même si elle est terminée)
-  const f1test = useMemo(() => new URLSearchParams(window.location.search).get('f1live'), [])
+  // aperçu : ?apercu=seance affiche l'état « séance en cours » (pour captures / démo)
+  const previewLocked = useMemo(() => new URLSearchParams(window.location.search).get('apercu') === 'seance', [])
   const [chosen, setChosen] = useState<Chosen | null>(null)
   const [picker, setPicker] = useState(false)
   const [pickerYear, setPickerYear] = useState(thisYear)
@@ -105,9 +117,9 @@ export default function LivePage() {
 
   // lien de test : ?livesim=<session_key> joue une session passée comme si elle était en direct
   const simSession = sim ? sessions.find((s) => String(s.session_key) === sim) ?? null : null
-  const f1Session = f1test ? sessions.find((s) => String(s.session_key) === f1test) ?? null : null
-  const active: Chosen | null = chosen ?? (simSession ? { session: simSession, mode: 'live' } : f1Session ? { session: f1Session, mode: 'live' } : liveSession ? { session: liveSession, mode: 'live' } : null)
-  const rt = useRuntime(active?.session ?? null, active?.mode ?? 'replay', !!simSession && !chosen)
+  const previewSession = previewLocked ? (liveSession ?? next ?? lastRace) : null
+  const active: Chosen | null = chosen ?? (simSession ? { session: simSession, mode: 'live' } : previewSession ? { session: previewSession, mode: 'live' } : liveSession ? { session: liveSession, mode: 'live' } : null)
+  const rt = useRuntime(previewLocked ? null : (active?.session ?? null), active?.mode ?? 'replay', !!simSession && !chosen)
 
   const start = useCallback((s: OFSession, mode: 'live' | 'replay' = 'replay') => { setChosen({ session: s, mode }); setPicker(false) }, [])
   const onYear = (y: number) => { setPickerYear(y); setYears((ys) => (ys.includes(y) ? ys : [...ys, y].sort((a, b) => b - a))) }
@@ -203,6 +215,13 @@ export default function LivePage() {
 
   // ---------- écran d'accueil (aucune session) ----------
   if (!active) {
+    if (previewLocked) {
+      return (
+        <main className="flex-1 w-full pb-28">
+          <SessionLiveUnavailable />
+        </main>
+      )
+    }
     const cd = next ? countdown(ms(next.date_start) - now) : null
     return (
       <main className="flex-1 w-full pb-28">
@@ -249,7 +268,7 @@ export default function LivePage() {
           </section>
         )}
         {!next && list.status === 'ok' && <section className={wide}><Card><Empty>Aucune session à venir au calendrier pour le moment.</Empty></Card></section>}
-        <p className={`app-wrap mt-6 text-xs text-zinc-500 max-w-3xl`}>Direct : flux officiel F1 Live Timing, gratuit (classement, écarts, pneus, direction de course, météo ; positions sur la carte estimées). Rejeux : OpenF1, gratuits et mis en cache sur cet appareil.</p>
+        <p className={`app-wrap mt-6 text-xs text-zinc-500 max-w-3xl`}>Rejeux : données OpenF1, gratuites et mises en cache sur cet appareil. Pendant une séance, les chronos en direct ne sont pas disponibles dans l’app.</p>
         {picker && <Picker sessions={sessions} loading={list.status === 'loading'} year={pickerYear} years={[thisYear, thisYear - 1, thisYear - 2, thisYear - 3]} onYear={onYear} onPick={(s) => start(s)} onClose={() => setPicker(false)} current={null} now={now} />}
       </main>
     )
@@ -257,6 +276,14 @@ export default function LivePage() {
 
   // ---------- écran de session ----------
   const s = active.session
+  const lockedLive = previewLocked || (
+    isLive
+    && isAroundLiveSession(s)
+    && (
+      (rt.status === 'error' && isOpenF1LockError(rt.error))
+      || (rt.status === 'ready' && isOpenF1LockError(rt.liveIssue))
+    )
+  )
   return (
     <main className="flex-1 w-full pb-28 lg:pb-10">
       <section className={`${wide} py-3 flex flex-wrap items-center gap-x-4 gap-y-2`}>
@@ -297,7 +324,7 @@ export default function LivePage() {
         </div>
       </section>
 
-      {rt.status === 'loading' && (
+      {rt.status === 'loading' && !lockedLive && (
         <div className={`${wide} py-16 flex flex-col items-center gap-4 text-center`} role="status" aria-live="polite">
           <Spinner />
           <p className="text-sm text-zinc-300">Chargement de la session… <span className="text-zinc-500">{rt.progress ? `${rt.progress.label} (${rt.progress.done}/${rt.progress.total})` : ''}</span></p>
@@ -305,7 +332,9 @@ export default function LivePage() {
         </div>
       )}
 
-      {rt.status === 'error' && rt.error && (
+      {lockedLive && <SessionLiveUnavailable kicker={false} />}
+
+      {rt.status === 'error' && rt.error && !lockedLive && (
         <div className="py-4">
           <Banner tone="err" action={<div className="flex gap-2"><button onClick={rt.reload} className={toolbarBtn}>Réessayer</button>{lastRace && lastRace.session_key !== s.session_key && <button onClick={() => start(lastRace)} className={whiteBtn}>Rejouer la dernière course</button>}</div>}>
             {issueText(rt.error)}
@@ -313,21 +342,19 @@ export default function LivePage() {
         </div>
       )}
 
-      {rt.liveIssue && rt.status === 'ready' && isLive && (
+      {rt.liveIssue && rt.status === 'ready' && isLive && !lockedLive && (
         <Banner tone="warn" action={lastRace && rt.liveIssue.kind === 'auth' ? <button onClick={() => start(lastRace)} className={`${whiteBtn}`}>Rejouer la dernière course</button> : undefined}>
           {issueText(rt.liveIssue)}
         </Banner>
       )}
-      {isLive && rt.status === 'ready' && snap && !rt.liveIssue && (
+      {isLive && rt.status === 'ready' && snap && !rt.liveIssue && !lockedLive && (
         <div className={`${wide} py-1.5 text-[11px] text-zinc-500 tabular-nums border-b border-zinc-900`}>
-          {rt.source === 'f1'
-            ? <>Direct officiel F1 (gratuit) · {rt.lastUpdate ? `mis à jour à ${new Date(rt.lastUpdate).toLocaleTimeString('fr-FR')}` : 'en attente des données…'} · positions sur la carte estimées, télémétrie réservée à F1 TV</>
-            : <>{rt.lastUpdate ? `Dernière mise à jour : ${new Date(rt.lastUpdate).toLocaleTimeString('fr-FR')}` : 'En attente des premières données…'} · actualisation toutes les ~4,5 s</>}
+          {rt.lastUpdate ? `Dernière mise à jour : ${new Date(rt.lastUpdate).toLocaleTimeString('fr-FR')}` : 'En attente des premières données…'} · actualisation toutes les ~4,5 s
           {snap.rows.length === 0 && ' · aucune donnée reçue pour l’instant (le direct peut être retardé ou restreint)'}
         </div>
       )}
 
-      {store && snap && (
+      {store && snap && !lockedLive && (
         <>
           {!isLive && <Controls rt={rt} lap={snap.lap} totalLaps={snap.totalLaps} onLap={stepLap} />}
           {followEl}

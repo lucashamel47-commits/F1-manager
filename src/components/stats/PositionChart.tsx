@@ -4,6 +4,7 @@ import type { OFSession } from '../../live/openf1'
 import { emptyStore, merge, lapSeries, lastIdx } from '../../live/model'
 import { color, firstReadyMeeting, loadPositions, loadSession, useMeetings, useSessionData, panel, useWidth, type Meeting } from './data'
 import { SessionPicker, Skeleton, State } from './ui'
+import SessionLiveUnavailable from '../SessionLiveUnavailable'
 
 const KINDS = ['Race', 'Sprint']
 
@@ -39,7 +40,7 @@ export default function PositionChart() {
   const session = pick?.session ?? (first ? first.sessions.find((s) => s.session_name === 'Race') ?? first.sessions[0] : null)
   const pickMeeting = (m: Meeting) => setPick({ meeting: m, session: m.sessions.find((s) => s.session_name === 'Race') ?? m.sessions[0] })
   const setSession = (s: OFSession) => setPick({ meeting: meeting!, session: s })
-  const { data, error: dErr, loading, message } = useSessionData(session, loadRace)
+  const { data, error: dErr, loading, message, reason } = useSessionData(session, loadRace)
 
   if (error) return <State>Impossible de charger la saison. Vérifie ta connexion.</State>
   if (!meetings) return <Skeleton h="h-[36rem]" />
@@ -47,7 +48,7 @@ export default function PositionChart() {
   return (
     <div className="grid gap-6">
       <SessionPicker meetings={meetings} meeting={meeting} session={session} onMeeting={pickMeeting} onSession={setSession} />
-      {dErr ? <State>{message ?? 'Données indisponibles pour cette course.'}</State> : loading || !data ? <Skeleton h="h-[36rem]" label="Chargement des tours…" /> : data.laps < 2 ? <State>Pas encore de tours pour cette course.</State> : <Chart key={session?.session_key} lines={data.lines} laps={data.laps} />}
+      {dErr ? (reason === 'pending-live' ? <SessionLiveUnavailable variant="panel" /> : <State>{message ?? 'Données indisponibles pour cette course.'}</State>) : loading || !data ? <Skeleton h="h-[36rem]" label="Chargement des tours…" /> : data.laps < 2 ? <State>Pas encore de tours pour cette course.</State> : <Chart key={session?.session_key} lines={data.lines} laps={data.laps} />}
     </div>
   )
 }

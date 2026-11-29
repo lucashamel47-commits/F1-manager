@@ -20,8 +20,14 @@ export class HistError extends Error {
 
 export const isHistError = (e: unknown): e is HistError => e instanceof HistError
 
-const KIND_CODE: Record<string, number> = { Race: 1, Qualifying: 2, Sprint: 3, 'Sprint Qualifying': 4, 'Sprint Shootout': 4 }
-const CODE_KIND: Record<number, string> = { 1: 'Race', 2: 'Qualifying', 3: 'Sprint', 4: 'Sprint Qualifying' }
+const KIND_CODE: Record<string, number> = {
+  Race: 1, Qualifying: 2, Sprint: 3, 'Sprint Qualifying': 4, 'Sprint Shootout': 4,
+  'Practice 1': 5, 'Practice 2': 6, 'Practice 3': 7,
+}
+const CODE_KIND: Record<number, string> = {
+  1: 'Race', 2: 'Qualifying', 3: 'Sprint', 4: 'Sprint Qualifying',
+  5: 'Practice 1', 6: 'Practice 2', 7: 'Practice 3',
+}
 
 /** Clé synthétique (négative) pour reconnaître une séance construite depuis Jolpica. */
 export function jolpicaSessionKey(year: number, round: number, kind: string): number {
@@ -151,6 +157,39 @@ export function openf1LikelyLocked(races: Race[], now = Date.now()): boolean {
     const end = s.start.getTime() + s.minutes * 60_000 + 45 * 60_000
     return now >= start && now <= end
   })
+}
+
+/** Fenêtre où OpenF1 verrouille généralement le gratuit (≈ 30 min avant → 30 min après). */
+export function isAroundLiveSession(session: Pick<OFSession, 'date_start' | 'date_end'>, now = Date.now()): boolean {
+  const start = Date.parse(session.date_start)
+  const end = Date.parse(session.date_end)
+  if (!Number.isFinite(start)) return false
+  const close = Number.isFinite(end) ? end : start + 3 * 3600_000
+  return now >= start - 30 * 60_000 && now <= close + 30 * 60_000
+}
+
+const JOLPICA_LABEL_TO_OF: Record<string, string> = {
+  'Essais libres 1': 'Practice 1',
+  'Essais libres 2': 'Practice 2',
+  'Essais libres 3': 'Practice 3',
+  Qualifications: 'Qualifying',
+  'Qualifications sprint': 'Sprint Qualifying',
+  Sprint: 'Sprint',
+  Course: 'Race',
+}
+
+/** Toutes les séances d'une année, pour le Live quand OpenF1 est verrouillé. */
+export function ofSessionsFromCalendar(races: Race[], year: number): OFSession[] {
+  const out: OFSession[] = []
+  for (const race of races) {
+    if (Number(race.season) !== year) continue
+    for (const s of allSessions([race])) {
+      const kind = JOLPICA_LABEL_TO_OF[s.label]
+      if (!kind || !(kind in KIND_CODE)) continue
+      out.push(ofSession(race, kind, s.start, s.minutes))
+    }
+  }
+  return out.sort((a, b) => a.date_start.localeCompare(b.date_start))
 }
 
 export function isCurrentWeekend(race: Race, now = Date.now()): boolean {

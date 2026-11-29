@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getSessions, OpenF1Error, ms } from './openf1'
 import type { OFSession } from './openf1'
 import { loadStore, startLivePolling, LocationStore, CarDataStore, isSettled } from './data'
-import { startF1Live, sessionFromFeed, referenceOutline } from './f1live'
-import { emptyStore } from './model'
+import { getCalendar } from '../lib/f1api'
+import { ofSessionsFromCalendar } from '../lib/jolpicaHist'
 import type { Progress } from './data'
 import type { Store } from './model'
 
@@ -32,7 +32,7 @@ export interface Runtime {
   setWatch: (n: number | null) => void
   version: number
   reload: () => void
-  /** origine des données du direct : flux officiel F1 (gratuit) ou OpenF1 */
+  /** origine des données du direct (OpenF1 uniquement ; plus de flux livetiming) */
   source: 'f1' | 'openf1' | null
 }
 
@@ -48,7 +48,20 @@ export function useSessionList(years: number[]) {
     ;(async () => {
       try {
         const all: OFSession[] = []
-        for (const y of key.split(',').map(Number)) all.push(...(await getSessions(y, ac.signal)))
+        const years = key.split(',').map(Number)
+        for (const y of years) {
+          try {
+            all.push(...(await getSessions(y, ac.signal)))
+          } catch (e) {
+            // OpenF1 verrouillé : calendrier Jolpica pour savoir quelle séance est en cours
+            try {
+              const cal = await getCalendar()
+              all.push(...ofSessionsFromCalendar(cal, y))
+            } catch {
+              if (!all.length) throw e
+            }
+          }
+        }
         if (alive) setState({ status: 'ok', sessions: all.filter((s) => !s.is_cancelled).sort((a, b) => a.date_start.localeCompare(b.date_start)), error: null })
       } catch (e) {
         if (alive) setState({ status: 'error', sessions: [], error: e as Error })
@@ -106,35 +119,8 @@ export function useRuntime(session: OFSession | null, mode: 'live' | 'replay', s
       try {
         const sim = mode === 'live' && simulate
         setSource(null)
-        // 1) direct gratuit : flux officiel F1 Live Timing (WebSocket, sans compte)
-        if (mode === 'live' && !sim) {
-          const store = emptyStore(session)
-          const loc = new LocationStore(session.session_key, store.t0, false)
-          const car = new CarDataStore(session.session_key, false)
-          const h = startF1Live({
-            store, loc, now,
-            onUpdate: () => { if (alive) { setVersion((v) => v + 1); setLastUpdate(Date.now()) } },
-            onOk: () => alive && setLiveIssue(null),
-            onError: (e) => alive && setLiveIssue(new OpenF1Error('feed', e.message)),
-          })
-          stopPoll = h.stop
-          const st = await h.ready.catch(() => null)
-          if (!alive) return
-          const fs = st ? sessionFromFeed(st) : null
-          if (st && fs && fs.session_key === session.session_key) {
-            storeRef.current = store; locRef.current = loc; carRef.current = car
-            setObjs({ store, loc, car })
-            setT(now())
-            setSource('f1')
-            setStatus('ready')
-            setVersion((v) => v + 1)
-            referenceOutline(session, ac.signal).then((o) => { if (alive && o) { loc.outline = o; loc.version++; setVersion((v) => v + 1) } }).catch(() => {})
-            return
-          }
-          // flux muet ou encore sur une autre session : repli sur OpenF1
-          h.stop(); stopPoll = null
-          setLiveIssue(null)
-        }
+        // Pas de connexion à livetiming.formula1.com : les conditions d'utilisation
+        // interdisent de republier les chronos officiels dans une app publique.
         if (sim) clock.current.simOffset = Date.now() - (ms(session.date_start) + 14 * 60_000)
         const store = await loadStore(session, { onProgress: (p) => alive && setProgress(p), signal: ac.signal, until: sim ? now() : undefined })
         if (!alive) return

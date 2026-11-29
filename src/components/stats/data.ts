@@ -107,7 +107,7 @@ export async function loadPositions(s: OFSession, signal?: AbortSignal): Promise
 
 /** Petit état « chargement → données / erreur » pour une session choisie. */
 export function useSessionData<T>(s: OFSession | null, load: (s: OFSession, sig: AbortSignal) => Promise<T>) {
-  const [st, setSt] = useState<{ key: number; data: T | null; error: boolean; message?: string } | null>(null)
+  const [st, setSt] = useState<{ key: number; data: T | null; error: boolean; message?: string; reason?: import('../../lib/jolpicaHist').HistError['reason'] } | null>(null)
   useEffect(() => {
     if (!s) return
     const ac = new AbortController()
@@ -117,13 +117,14 @@ export function useSessionData<T>(s: OFSession | null, load: (s: OFSession, sig:
       (e) => {
         if (!alive) return
         const message = isHistError(e) ? e.message : undefined
-        setSt({ key: s.session_key, data: null, error: true, message })
+        const reason = isHistError(e) ? e.reason : undefined
+        setSt({ key: s.session_key, data: null, error: true, message, reason })
       },
     )
     return () => { alive = false; ac.abort() }
   }, [s, load])
   const cur = st && s && st.key === s.session_key ? st : null
-  return { data: cur?.data ?? null, error: !!cur?.error, loading: !!s && !cur, message: cur?.message }
+  return { data: cur?.data ?? null, error: !!cur?.error, loading: !!s && !cur, message: cur?.message, reason: cur?.reason }
 }
 
 export const color = (d?: OFDriver) => (d?.team_colour ? `#${d.team_colour.replace('#', '')}` : '#a1a1aa')
