@@ -54,14 +54,32 @@ const headers: Record<string, string> = { Accept: 'application/json' }
 if (typeof window === 'undefined') headers['User-Agent'] = 'F1Manager/1.0 (https://f1-manager-kappa.vercel.app)'
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw new DOMException('aborted', 'AbortError')
   const hit = mem.get(path)
   if (hit) return hit as T
   const wait = pending.get(path)
-  if (wait) return wait as Promise<T>
+  if (wait) {
+    try {
+      return await (wait as Promise<T>)
+    } catch (e) {
+      if (signal?.aborted) throw e
+      const aborted = (e instanceof DOMException && e.name === 'AbortError') || (e instanceof Error && e.name === 'AbortError')
+      if (!aborted) throw e
+      // La requête partagée a été annulée (ex. démontage Strict Mode) : on recommence.
+    }
+  }
   const job = (async () => {
     let last = 0
     for (let attempt = 0; attempt < 6; attempt++) {
-      const res = await fetch(`${BASE}${path}`, { signal, headers })
+      let res: Response
+      try {
+        res = await fetch(`${BASE}${path}`, { signal, headers })
+      } catch (e) {
+        if (signal?.aborted) throw e
+        if (attempt >= 5) throw e
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)))
+        continue
+      }
       last = res.status
       if (res.status === 404) {
         const empty = { MRData: { limit: '0', offset: '0', total: '0' } } as T
@@ -81,7 +99,7 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     throw new HistError('unavailable', last === 429 ? 'Trop de requêtes, réessaie dans un instant.' : 'Impossible de charger cette séance. Vérifie ta connexion.')
   })()
   pending.set(path, job)
-  try { return await job } finally { pending.delete(path) }
+  try { return await job } finally { if (pending.get(path) === job) pending.delete(path) }
 }
 
 async function getRaceTable(path: string, signal?: AbortSignal): Promise<{ total: number; races: Array<Record<string, unknown>> }> {
@@ -112,6 +130,40 @@ async function getAllRaces(path: string, signal?: AbortSignal): Promise<Record<s
     else mergeLapPages((acc.Laps as JolpicaLap[]) ?? ((acc.Laps = []) as JolpicaLap[]), (page.races[0].Laps as JolpicaLap[]) ?? [])
     offset += PAGE
     if (offset < total) await new Promise((r) => setTimeout(r, 220))
+  }
+  return acc
+}
+
+function mergeResultPages(into: Array<Record<string, unknown>>, add: Array<Record<string, unknown>>, resultKey: string) {
+  const byRound = new Map(into.map((r) => [String(r.round), r]))
+  for (const race of add) {
+    const existing = byRound.get(String(race.round))
+    if (existing) {
+      const cur = (existing[resultKey] as unknown[] | undefined) ?? []
+      cur.push(...((race[resultKey] as unknown[] | undefined) ?? []))
+      existing[resultKey] = cur
+    } else {
+      const copy = structuredClone(race)
+      into.push(copy)
+      byRound.set(String(race.round), copy)
+    }
+  }
+}
+
+/** Toutes les pages d'un endpoint de résultats (course ou sprint), manches fusionnées. */
+export async function getAllSeasonRaces(path: string, resultKey: 'Results' | 'SprintResults', signal?: AbortSignal): Promise<Array<Record<string, unknown>>> {
+  const base = path.split('?')[0]
+  let offset = 0
+  let total = Infinity
+  const acc: Array<Record<string, unknown>> = []
+  while (offset < total) {
+    if (signal?.aborted) throw new DOMException('aborted', 'AbortError')
+    const page = await getRaceTable(`${base}?limit=${PAGE}&offset=${offset}`, signal)
+    total = page.total
+    if (!page.races.length) break
+    mergeResultPages(acc, page.races, resultKey)
+    offset += PAGE
+    if (offset < total) await new Promise((r) => setTimeout(r, 400))
   }
   return acc
 }

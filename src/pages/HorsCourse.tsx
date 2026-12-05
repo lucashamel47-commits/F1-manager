@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, lazy, Suspense, type ReactNode } from 'rea
 import { gpFr } from '../lib/i18n'
 import MotorNav, { SectionTitle, TopBar, type NavKey } from '../components/MotorNav'
 import StatsRecords from '../components/StatsRecords'
+import ConstructorForecast from '../components/stats/ConstructorForecast'
 import { colorFor } from '../lib/teamColors'
 import CircuitCarousel from '../components/CircuitCarousel'
 import TrackMap from '../components/TrackMap'
@@ -744,6 +745,8 @@ if (subPage === 'stats-constructors' && selectedTeamStats) {
                 )
               })}
             </section>
+
+            <ConstructorForecast />
 
             {/* Records & historique (ex-onglet) */}
             <div className="col-span-full min-w-0"><StatsRecords embedded /></div>
