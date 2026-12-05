@@ -57,6 +57,7 @@ export interface Race {
   Circuit: { circuitName: string; Location: { locality: string; country: string } }
   Results?: RaceResult[]
   QualifyingResults?: QualiResult[]
+  Sprint?: { date?: string; time?: string }
 }
 
 const cache = new Map<string, { t: number; p: Promise<unknown> }>()
@@ -87,9 +88,9 @@ export async function getConstructorStandings(year = SEASON): Promise<{ round: s
   return { round: s?.round ?? '0', list: s?.ConstructorStandings ?? [] }
 }
 
-export async function getCalendar(): Promise<Race[]> {
-  const d = await get<{ MRData: { RaceTable: { Races: Race[] } } }>(`/${SEASON}.json`)
-  return d.MRData.RaceTable.Races
+export async function getCalendar(year = SEASON): Promise<Race[]> {
+  const d = await get<{ MRData: { RaceTable: { Races: Race[] } } }>(`/${year}.json`)
+  return d.MRData.RaceTable.Races ?? []
 }
 
 export async function getResults(round: string | number): Promise<Race | null> {

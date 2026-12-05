@@ -1,26 +1,17 @@
 import { useConstructorForecast, type ForecastRow } from '../../lib/constructorForecast'
 import { teamByName } from '../../data/grid'
 
-const fmtForm = (n: number) => n.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+const fmtPts = (n: number) => Math.round(n).toLocaleString('fr-FR')
+
+const fmtTitle = (share: number) => (share * 100 < 1 ? '<1\u202f%' : `${Math.round(share * 100)}\u202f%`)
+
+const fmtSims = (n: number) => n.toLocaleString('fr-FR')
 
 const ordinal = (n: number) => (n === 1 ? '1re' : `${n}e`)
 
-function trendLabel(row: ForecastRow) {
-  if (row.delta === 0) return 'même rang qu’en 2026'
-  const places = Math.abs(row.delta) === 1 ? 'place' : 'places'
-  return row.delta > 0
-    ? `en hausse de ${row.delta} ${places} par rapport au classement 2026`
-    : `en baisse de ${Math.abs(row.delta)} ${places} par rapport au classement 2026`
-}
-
-function Trend({ delta }: { delta: number }) {
-  if (delta === 0) return <span className="w-10 shrink-0 text-right text-xs tabular-nums text-zinc-600">—</span>
-  const up = delta > 0
-  return (
-    <span className="w-10 shrink-0 text-right text-xs tabular-nums text-zinc-400">
-      {up ? '↑' : '↓'} {Math.abs(delta)}
-    </span>
-  )
+function ariaFor(row: ForecastRow) {
+  const title = row.titleShare * 100 < 1 ? 'moins de 1 % de chances de titre' : `${Math.round(row.titleShare * 100)} % de chances de titre`
+  return `${row.name}, ${ordinal(row.predictedRank)}, ${fmtPts(row.medianPoints)} points estimés, fourchette ${fmtPts(row.lowPoints)} à ${fmtPts(row.highPoints)}, ${title}`
 }
 
 export default function ConstructorForecast() {
@@ -34,7 +25,7 @@ export default function ConstructorForecast() {
         <h2 id="prevision-2027" className="text-gradient mt-3 text-2xl sm:text-3xl font-semibold tracking-[-0.035em] leading-[1.1]">
           Classement des écuries
         </h2>
-        <p className="mt-3 text-sm text-zinc-500">Estimation basée sur la forme 2026</p>
+        <p className="mt-3 text-sm text-zinc-500">Estimation — simulation de la saison 2027 à partir des résultats 2026</p>
       </div>
 
       {state.status === 'loading' && (
@@ -61,26 +52,28 @@ export default function ConstructorForecast() {
           <ol className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
             {state.rows.map((row) => (
               <li key={row.constructorId}>
-                <div
-                  className="flex items-center gap-3 min-h-14 py-4"
-                  aria-label={`${row.name}, ${ordinal(row.predictedRank)}, forme ${fmtForm(row.form)} points par course, ${trendLabel(row)}`}
-                >
+                <div className="flex items-center gap-3 min-h-14 py-4 pr-2 sm:pr-3" aria-label={ariaFor(row)}>
                   <span className="w-6 shrink-0 text-xs text-zinc-600 tabular-nums">{row.predictedRank}</span>
                   <span className="size-2 shrink-0 rounded-full" style={{ background: teamColor(row.constructorId, row.name) }} aria-hidden />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.name}</span>
                   <div className="shrink-0 text-right">
-                    <p className="text-sm font-semibold tabular-nums">{fmtForm(row.form)}</p>
-                    <p className="text-[11px] text-zinc-500">pts / course</p>
+                    <p className="text-sm font-semibold tabular-nums">{fmtPts(row.medianPoints)} pts</p>
+                    <p className="text-[11px] text-zinc-500 tabular-nums whitespace-nowrap">{fmtPts(row.lowPoints)} – {fmtPts(row.highPoints)}</p>
                   </div>
-                  <Trend delta={row.delta} />
+                  <div className="w-[4.75rem] shrink-0 text-right">
+                    <p className="text-sm font-semibold tabular-nums whitespace-nowrap">{fmtTitle(row.titleShare)}</p>
+                    <p className="text-[11px] text-zinc-500">de titre</p>
+                  </div>
                 </div>
               </li>
             ))}
           </ol>
-          <p className="mt-6 text-xs text-zinc-600 leading-relaxed max-w-3xl">
-            Moyenne des points par manche (course et sprint), avec un poids plus élevé sur les dernières courses.
-            {state.rounds > 0 ? ` Après ${state.rounds} manche${state.rounds > 1 ? 's' : ''}.` : ''}
-            {' '}Les flèches comparent ce rang estimé au classement constructeurs 2026 actuel.
+          <p className="mt-6 pr-2 sm:pr-3 text-xs text-zinc-600 leading-relaxed max-w-3xl">
+            {fmtSims(state.simulations)} saisons simulées
+            {state.schedule.source === '2027'
+              ? `, selon le calendrier officiel 2027 (${state.schedule.rounds} manches, ${state.schedule.sprints} sprint${state.schedule.sprints > 1 ? 's' : ''}).`
+              : `, sur ${state.schedule.rounds} manches et ${state.schedule.sprints} sprint${state.schedule.sprints > 1 ? 's' : ''} comme en 2026 (le calendrier 2027 n’est pas encore publié).`}
+            {' '}Rééchantillonnage des résultats 2026, avec plus de poids sur les dernières courses.
           </p>
         </>
       )}
