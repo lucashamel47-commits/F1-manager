@@ -81,8 +81,8 @@ export async function getDriverStandings(): Promise<{ round: string; list: Drive
   return { round: s?.round ?? '0', list: s?.DriverStandings ?? [] }
 }
 
-export async function getConstructorStandings(): Promise<{ round: string; list: ConstructorStanding[] }> {
-  const d = await get<{ MRData: { StandingsTable: { StandingsLists: { round: string; ConstructorStandings: ConstructorStanding[] }[] } } }>(`/${SEASON}/constructorStandings.json`)
+export async function getConstructorStandings(year = SEASON): Promise<{ round: string; list: ConstructorStanding[] }> {
+  const d = await get<{ MRData: { StandingsTable: { StandingsLists: { round: string; ConstructorStandings: ConstructorStanding[] }[] } } }>(`/${year}/constructorStandings.json`)
   const s = d.MRData.StandingsTable.StandingsLists[0]
   return { round: s?.round ?? '0', list: s?.ConstructorStandings ?? [] }
 }
